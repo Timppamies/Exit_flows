@@ -13,6 +13,7 @@ import streamlit as st
 
 from entsog import SERIES
 from store import fetch_live, load_flows, source_text
+from yoy import complete_day, render_yoy, yoy_by_month, yoy_delta
 
 st.set_page_config(page_title="FinBalt Gas Demand", page_icon="📊", layout="wide")
 
@@ -55,12 +56,12 @@ def load_all(start, end, force_live=False):
     return raw, failed, dupes, info
 
 
-def build_monthly(raw):
-    raw = raw.copy()
-    raw["Month"] = raw["day"].str[:7]
-    g = raw.pivot_table(index="Month", columns="group", values="TWh", aggfunc="sum")
-    g = g.reindex(columns=GROUPS).fillna(0.0)
+TOTAL_COL = "Total consumption (4 countries)"
 
+
+def combine(g):
+    """Components from flows per group (rows: months or days)."""
+    g = g.reindex(columns=GROUPS).fillna(0.0)
     out = pd.DataFrame(index=g.index)
     out["Consumption: Finland"] = g["FI_in"] - g["FI_out"]
     out["Consumption: Estonia"] = g["EE_cons"]
@@ -70,6 +71,20 @@ def build_monthly(raw):
     out["Inčukalns UGS (Injection)"] = g["LV_inj"]
     out["GIPL Export (LT → PL)"] = g["LT_gipl"]
     return out.sort_index()
+
+
+def build_monthly(raw):
+    raw = raw.copy()
+    raw["Month"] = raw["day"].str[:7]
+    return combine(raw.pivot_table(index="Month", columns="group", values="TWh",
+                                   aggfunc="sum"))
+
+
+def build_daily(raw):
+    out = combine(raw.pivot_table(index="day", columns="group", values="TWh",
+                                  aggfunc="sum"))
+    out[TOTAL_COL] = out[COUNTRY_COLS].sum(axis=1)
+    return out
 
 
 # ---------------------------------------------------------------------- UI
@@ -122,17 +137,27 @@ latest = df_display.index[-1]
 month_end = pd.Period(latest, freq="M").end_time.date()
 partial = last_day < month_end
 
-# --- KPI cards
+# Year-on-year for the months shown (latest month like-for-like)
+YOY_COLS = [TOTAL_COL] + COUNTRY_COLS + OTHER_COLS
+complete = complete_day(raw, last_day)
+yoy_cur, yoy_prev, yoy_pct, yoy_cutoff = yoy_by_month(
+    build_daily(raw), list(df_display.index), complete, YOY_COLS)
+
+# --- KPI cards (delta_color "off": more or less gas is not good or bad as such)
 label = f"{latest} (partial, data through {last_day})" if partial else latest
 st.subheader(f"Latest month overview: {label}")
 row = df_display.loc[latest]
 k = st.columns(6)
-k[0].metric("Total consumption (4 countries)", f"{row[COUNTRY_COLS].sum():.1f} TWh")
-k[1].metric("Finland", f"{row['Consumption: Finland']:.1f} TWh")
-k[2].metric("Estonia", f"{row['Consumption: Estonia']:.1f} TWh")
-k[3].metric("Latvia", f"{row['Consumption: Latvia']:.1f} TWh")
-k[4].metric("Lithuania", f"{row['Consumption: Lithuania']:.1f} TWh")
+k[0].metric(TOTAL_COL, f"{row[COUNTRY_COLS].sum():.1f} TWh",
+            yoy_delta(yoy_pct, latest, TOTAL_COL), delta_color="off")
+for i, c in enumerate(COUNTRY_COLS, start=1):
+    k[i].metric(c.split(": ")[1], f"{row[c]:.1f} TWh",
+                yoy_delta(yoy_pct, latest, c), delta_color="off")
 k[5].metric("Storage + exports", f"{row[OTHER_COLS].sum():.1f} TWh")
+if yoy_cutoff:
+    st.caption(f"YoY for {latest} compares days 1–{yoy_cutoff} with the same days "
+               f"a year earlier ({complete} is the last day with data for every "
+               "series).")
 
 st.markdown("---")
 
@@ -172,6 +197,14 @@ st.download_button(
     file_name=f"finbalt_gas_demand_{latest}.csv",
     mime="text/csv",
 )
+
+st.markdown("---")
+
+# --- Year-on-year by month
+render_yoy(yoy_cur, yoy_prev, yoy_pct, yoy_cutoff, complete, latest, YOY_COLS,
+           key="yoy", file_prefix="finbalt_gas_demand",
+           notes=["Finland and Lithuania are balances, and Inčukalns injection is "
+                  "seasonal, so single months can swing strongly."])
 
 # --- Method and data quality
 with st.expander("Method and caveats"):
