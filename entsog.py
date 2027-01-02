@@ -35,8 +35,9 @@ SERIES = [
 
 
 def fetch_start(today):
-    """First day stored: 1 January two years back covers the 24-month window."""
-    return date(today.year - 2, 1, 1)
+    """First day stored: 1 January three years back covers the 24-month window
+    and the year before it, which the year-on-year comparison needs."""
+    return date(today.year - 3, 1, 1)
 
 
 def series_keys():

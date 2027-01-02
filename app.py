@@ -11,7 +11,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from entsog import SERIES
+from entsog import SERIES, fetch_start
 from store import fetch_live, load_flows, source_text
 from yoy import complete_day, render_yoy, yoy_by_month, yoy_delta
 
@@ -112,9 +112,9 @@ st.sidebar.caption(
 force_live = st.session_state.get("force_live", False)
 
 today = date.today()
-start_date = (pd.Timestamp(today.replace(day=1)) - pd.DateOffset(months=24)).date()
-# Stored history starts on 1 January of the window's first year.
-raw, failed, dupes, info = load_all(date(start_date.year, 1, 1), today, force_live)
+# The same start as the stored file: the 24-month window plus a year before it
+# for the year-on-year comparison.
+raw, failed, dupes, info = load_all(fetch_start(today), today, force_live)
 
 if failed:
     st.warning(

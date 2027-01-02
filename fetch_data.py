@@ -88,9 +88,12 @@ def main():
 
     df = df.sort_values(["operator", "point", "direction", "day"])
     if old is not None:
-        if len(df) < MIN_SHARE_OF_OLD * len(old):
-            sys.exit(f"Only {len(df)} rows fetched vs {len(old)} stored; "
-                     "keeping the old file.")
+        # Compare only the period fetched now: at the turn of the year the
+        # start moves forward and the oldest year is dropped on purpose.
+        old_same = old[old["day"] >= start.isoformat()]
+        if len(df) < MIN_SHARE_OF_OLD * len(old_same):
+            sys.exit(f"Only {len(df)} rows fetched vs {len(old_same)} stored "
+                     f"from {start}; keeping the old file.")
 
     DATA_DIR.mkdir(exist_ok=True)
     df.to_csv(OUT, index=False)
